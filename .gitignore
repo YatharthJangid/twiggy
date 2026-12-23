@@ -1,0 +1,31 @@
+# Go
+backend/bin/
+backend/*.exe
+backend/*.test
+backend/*.out
+*.prof
+
+# Node / Next.js
+node_modules/
+frontend/.next/
+frontend/out/
+evals/dist/
+.turbo/
+npm-debug.log*
+pnpm-debug.log*
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Postgres / Docker volumes
+pgdata/
+postgres-data/
+docker/volumes/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,26 +1,45 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-canvas: #FAF8F5;
+  --color-surface: #FFFFFF;
+  --color-stone-inset: #F3F0EA;
+  --color-border-hairline: #E7E5E4;
+  --color-ink: #1C1917;
+  --color-ink-muted: #57534E;
+  --color-accent: #E85D04;
+  --color-accent-hover: #D04F00;
+  --color-veg: #15803D;
+  --color-nonveg: #B91C1C;
+  --color-jain-text: #047857;
+  --color-jain-bg: #ECFDF5;
+  --color-alert-text: #B45309;
+  --color-alert-bg: #FFFBEB;
+
+  --font-display: var(--font-display), "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-sans: var(--font-sans), "DM Sans", system-ui, sans-serif;
+  --font-mono: var(--font-mono), "JetBrains Mono", ui-monospace, monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
+html,
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: #FAF8F5;
+  color: #1C1917;
+  color-scheme: light;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle horizontal scrollbar for inline dish strips */
+.strip-scroll::-webkit-scrollbar {
+  height: 5px;
+}
+.strip-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.strip-scroll::-webkit-scrollbar-thumb {
+  background: #D6D3D1;
+  border-radius: 9999px;
 }

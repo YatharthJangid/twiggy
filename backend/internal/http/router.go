@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/twiggy-genie/backend/internal/auth"
+	"github.com/twiggy-genie/backend/internal/mcpserver"
 	"github.com/twiggy-genie/backend/internal/service"
 )
 
@@ -20,6 +21,10 @@ func NewRouter(svc *service.Service, authMgr *auth.Manager, allowedOrigins []str
 	r.GET("/healthz", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	})
+
+	// Remote MCP Server (Streamable HTTP, stateless, Bearer-authenticated)
+	mcpHandler := mcpserver.NewHTTPHandler(svc, authMgr, allowedOrigins)
+	r.Any("/mcp", gin.WrapH(mcpHandler))
 
 	api := r.Group("/api")
 	{
@@ -321,6 +326,11 @@ func corsMiddleware(allowed []string) gin.HandlerFunc {
 		set[o] = struct{}{}
 	}
 	return func(c *gin.Context) {
+		// /mcp handles its own CORS headers including MCP-specific headers.
+		if c.Request.URL.Path == "/mcp" {
+			c.Next()
+			return
+		}
 		origin := c.GetHeader("Origin")
 		if origin != "" {
 			if allowAll {

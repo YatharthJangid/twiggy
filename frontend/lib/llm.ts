@@ -2,7 +2,7 @@ import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
 import type { LanguageModel } from "ai";
 
-export type LLMProviderName = "google" | "openrouter" | "openai";
+export type LLMProviderName = "google" | "openrouter" | "openai" | "nvidia";
 
 export interface LLMConfig {
   provider: LLMProviderName;
@@ -20,15 +20,21 @@ const DEFAULT_MODELS: Record<LLMProviderName, string> = {
   google: "gemini-2.5-flash",
   openrouter: "google/gemini-2.5-flash",
   openai: "gpt-4o-mini",
+  nvidia: "nvidia/nemotron-3.5-lightning-30b-a3b",
 };
 
 function resolveProvider(): LLMProviderName {
   const raw = (process.env.LLM_PROVIDER || "google").trim().toLowerCase();
-  if (raw === "openrouter" || raw === "openai" || raw === "google") {
+  if (
+    raw === "openrouter" ||
+    raw === "openai" ||
+    raw === "google" ||
+    raw === "nvidia"
+  ) {
     return raw;
   }
   throw new Error(
-    `Unsupported LLM_PROVIDER "${raw}". Expected one of: google, openrouter, openai.`
+    `Unsupported LLM_PROVIDER "${raw}". Expected one of: google, openrouter, openai, nvidia.`
   );
 }
 
@@ -55,6 +61,14 @@ export function getLLMConfig(): LLMConfig {
       modelId,
       apiKeyPresent: Boolean(process.env.OPENROUTER_API_KEY),
       baseURL: "https://openrouter.ai/api/v1",
+    };
+  }
+  if (provider === "nvidia") {
+    return {
+      provider,
+      modelId,
+      apiKeyPresent: Boolean(process.env.NVIDIA_API_KEY),
+      baseURL: "https://integrate.api.nvidia.com/v1",
     };
   }
   return {
@@ -115,6 +129,29 @@ export function getLanguageModel(overrides?: {
         modelId,
         apiKeyPresent: true,
         baseURL: "https://openrouter.ai/api/v1",
+      },
+    };
+  }
+
+  if (provider === "nvidia") {
+    const apiKey = process.env.NVIDIA_API_KEY;
+    if (!apiKey) {
+      throw new Error("Missing NVIDIA_API_KEY for LLM_PROVIDER=nvidia.");
+    }
+    const baseURL = (
+      process.env.NVIDIA_BASE_URL || "https://integrate.api.nvidia.com/v1"
+    ).replace(/\/+$/, "");
+    const nvidia = createOpenAI({
+      apiKey,
+      baseURL,
+    });
+    return {
+      model: nvidia.chat(modelId),
+      config: {
+        provider,
+        modelId,
+        apiKeyPresent: true,
+        baseURL,
       },
     };
   }

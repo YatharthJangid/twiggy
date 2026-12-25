@@ -1,0 +1,9 @@
+{
+  "name": "twiggy-genie",
+  "private": true,
+  "scripts": {
+    "eval": "npm run eval --prefix frontend",
+    "build:frontend": "npm run build --prefix frontend",
+    "lint:frontend": "npm run lint --prefix frontend"
+  }
+}

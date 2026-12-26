@@ -122,6 +122,8 @@ export async function POST(req: NextRequest) {
       tools,
       maxRetries: 4,
       stopWhen: isStepCount(8),
+      prepareStep: ({ stepNumber }) =>
+        stepNumber >= 7 ? { toolChoice: "none" } : {},
       onError: async () => {
         await closeMCP();
       },

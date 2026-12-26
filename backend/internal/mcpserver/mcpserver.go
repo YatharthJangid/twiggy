@@ -99,9 +99,11 @@ type SearchRestaurantsArgs struct {
 }
 
 type SearchRestaurantsResult struct {
-	SecurityNotice string                      `json:"_security_notice" jsonschema:"Mandatory untrusted-data security notice"`
-	Count          int                         `json:"count" jsonschema:"Number of matching restaurants"`
-	Restaurants    []service.RestaurantSummary `json:"restaurants" jsonschema:"Matching restaurants with sanitized descriptions and computed ETAs"`
+	SecurityNotice    string                      `json:"_security_notice" jsonschema:"Mandatory untrusted-data security notice"`
+	Count             int                         `json:"count" jsonschema:"Number of matching restaurants"`
+	Restaurants       []service.RestaurantSummary `json:"restaurants" jsonschema:"Matching restaurants with sanitized descriptions and computed ETAs"`
+	AvailableCuisines []string                    `json:"available_cuisines,omitempty" jsonschema:"Present when count is 0: open cuisines available in this city"`
+	Hint              string                      `json:"hint,omitempty" jsonschema:"Guidance when no restaurants match the requested filter"`
 }
 
 type GetMenuArgs struct {
@@ -280,11 +282,18 @@ func NewServer(svc *service.Service) *mcp.Server {
 		if err != nil {
 			return nil, SearchRestaurantsResult{}, formatToolError(err)
 		}
-		return nil, SearchRestaurantsResult{
+		out := SearchRestaurantsResult{
 			SecurityNotice: SecurityNotice,
 			Count:          len(results),
 			Restaurants:    results,
-		}, nil
+		}
+		if len(results) == 0 {
+			if cuisines, cerr := svc.AvailableCuisines(ctx, uid, args.City); cerr == nil && len(cuisines) > 0 {
+				out.AvailableCuisines = cuisines
+				out.Hint = "No open restaurants matched that filter. Do not repeat this query; offer alternatives from available_cuisines (and for bulk orders, check 1 fallback menu then reply immediately with the >₹2,000 warning)."
+			}
+		}
+		return nil, out, nil
 	})
 
 	// 2. get_menu

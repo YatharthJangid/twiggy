@@ -485,6 +485,39 @@ func (s *Service) SearchRestaurants(ctx context.Context, userID uuid.UUID, in Se
 	return results, nil
 }
 
+// AvailableCuisines returns sorted distinct cuisines of open restaurants in the given city
+// (defaulting to the authenticated user's city when empty).
+func (s *Service) AvailableCuisines(ctx context.Context, userID uuid.UUID, city string) ([]string, error) {
+	target := strings.TrimSpace(city)
+	if target == "" {
+		user, err := s.q.GetUserByID(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		target = user.City
+	}
+	rows, err := s.q.ListRestaurantsByCity(ctx, db.ListRestaurantsByCityParams{
+		Column1: target,
+		Column2: "",
+		Column3: true,
+		Column4: 0,
+	})
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]struct{}, len(rows))
+	out := make([]string, 0, len(rows))
+	for _, r := range rows {
+		if _, ok := seen[r.Cuisine]; ok {
+			continue
+		}
+		seen[r.Cuisine] = struct{}{}
+		out = append(out, r.Cuisine)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
 func (s *Service) GetMenu(ctx context.Context, userID uuid.UUID, restaurantID string, safeOnly bool) (MenuResponse, error) {
 	user, err := s.q.GetUserByID(ctx, userID)
 	if err != nil {

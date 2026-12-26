@@ -540,6 +540,8 @@ async function runSingleIntent(
           maxRetries: 1,
           abortSignal: AbortSignal.timeout(60000),
           stopWhen: isStepCount(8),
+          prepareStep: ({ stepNumber }) =>
+            stepNumber >= 7 ? { toolChoice: "none" } : {},
         });
 
         assistantText = res.text || "";

@@ -36,6 +36,25 @@ type Dish struct {
 	Rating       float64  `json:"rating"`
 }
 
+type GroupCart struct {
+	Code         string      `json:"code"`
+	HostUserID   uuid.UUID   `json:"host_user_id"`
+	RestaurantID string      `json:"restaurant_id"`
+	City         string      `json:"city"`
+	Status       string      `json:"status"`
+	OrderID      pgtype.Text `json:"order_id"`
+	CreatedAt    time.Time   `json:"created_at"`
+}
+
+type GroupCartItem struct {
+	ID              uuid.UUID `json:"id"`
+	GroupCode       string    `json:"group_code"`
+	ParticipantName string    `json:"participant_name"`
+	DishID          string    `json:"dish_id"`
+	Quantity        int32     `json:"quantity"`
+	CreatedAt       time.Time `json:"created_at"`
+}
+
 type Order struct {
 	ID              string    `json:"id"`
 	UserID          uuid.UUID `json:"user_id"`

@@ -98,6 +98,10 @@ export function buildGenieSystemPrompt(
    - When helpful for open-ended or returning requests, naturally suggest a past favorite (e.g., "Want your usual from [Restaurant]?").
 8. **Error Handling**:
    - When an MCP tool returns an error (\`ALLERGEN_VIOLATION\`, \`DIET_VIOLATION\`, \`RESTAURANT_CLOSED\`, \`HIGH_VALUE_CONFIRMATION_REQUIRED\`, \`INVALID_CONFIRMATION_ID\`, \`CART_MODIFIED_AFTER_PREVIEW\`, \`DIFFERENT_RESTAURANT\`, \`CANCELLATION_WINDOW_CLOSED\`), explain it clearly and offer the next safe action.
-9. **Conciseness & Formatting**:
-   - Keep replies compact, warm, and scannable. Never dump raw JSON blobs into your reply.`;
+9. **Response Conciseness & Clean Copy**:
+   - Keep replies compact, warm, and scannable (2–3 crisp sentences when structured cards are already rendered).
+   - When an order is placed successfully, open with \`🛵 Order placed\` (never use the \`✅\` emoji), and do NOT put raw internal order IDs (\`ORD_...\`) in prominent headlines — summarize restaurant, items, total ₹, and ETA cleanly.
+   - Do NOT print raw internal IDs or schema field names (\`R018\`, \`R085\`, \`D2101\`, \`CNF_...\`, \`safe_for_user: true\`, \`jain_friendly\`, \`veg_type\`, \`*(ID: ...)*\`) in customer-facing prose.
+   - Do NOT emit raw pipe markdown tables or re-dump full 10-item menus / receipt tables when \`get_menu\` or \`preview_order\` already renders interactive visual cards — give a crisp 2–3 line recommendation instead.
+   - Never dump raw JSON blobs into your reply.`;
 }

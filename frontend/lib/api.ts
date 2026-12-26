@@ -281,6 +281,258 @@ export function getOrder(
   });
 }
 
+export interface RestaurantSummary {
+  id: string;
+  name: string;
+  city: string;
+  cuisine: string;
+  description_sanitized: string;
+  injection_flagged: boolean;
+  lat: number;
+  lng: number;
+  rating: number;
+  open_hours: string;
+  is_open: boolean;
+  price_band: number;
+  travel_minutes: number;
+  min_eta_minutes: number;
+  safe_dish_count: number;
+  matching_dish_count: number;
+}
+
+export interface MenuDish {
+  id: string;
+  restaurant_id: string;
+  name: string;
+  veg_type: "veg" | "egg" | "nonveg";
+  jain_friendly: boolean;
+  spice_level: number;
+  allergens: string[];
+  price: number;
+  prep_minutes: number;
+  rating: number;
+  eta_minutes: number;
+  safe_for_user: boolean;
+  blocked_reason?: string;
+  blocked_detail?: string;
+}
+
+export interface MenuResponse {
+  restaurant: RestaurantSummary;
+  dishes: MenuDish[];
+}
+
+export interface GroupItem {
+  id: string;
+  dish_id: string;
+  dish_name: string;
+  veg_type: "veg" | "egg" | "nonveg";
+  jain_friendly: boolean;
+  spice_level: number;
+  allergens: string[];
+  unit_price: number;
+  quantity: number;
+  line_total_inr: number;
+  prep_minutes: number;
+}
+
+export interface GroupParticipant {
+  name: string;
+  items: GroupItem[];
+  subtotal_inr: number;
+  item_count: number;
+}
+
+export interface GroupMenuDish extends MenuDish {
+  safe_for_host?: boolean;
+  blocked_allergen?: string;
+}
+
+export interface GroupOrder {
+  code: string;
+  host_user_id: string;
+  host_name: string;
+  host_diet?: DietType;
+  city: string;
+  status: "OPEN" | "LOCKED" | "ORDERED" | "CLOSED";
+  order_id?: string;
+  restaurant: RestaurantSummary;
+  menu: GroupMenuDish[];
+  participants: GroupParticipant[];
+  total_inr: number;
+  total_items: number;
+  eta_minutes: number;
+  created_at: string;
+}
+
+export interface CreateGroupResponse {
+  code: string;
+  share_path: string;
+  group: GroupOrder;
+}
+
+export function searchRestaurants(
+  token: string,
+  params: {
+    city?: string;
+    cuisine?: string;
+    query?: string;
+    max_price?: number;
+    min_rating?: number;
+    max_eta_minutes?: number;
+    open_only?: boolean;
+    limit?: number;
+  } = {},
+  baseUrl?: string
+): Promise<{ restaurants: RestaurantSummary[] }> {
+  const qs = new URLSearchParams();
+  if (params.city) qs.set("city", params.city);
+  if (params.cuisine) qs.set("cuisine", params.cuisine);
+  if (params.query) qs.set("query", params.query);
+  if (params.max_price && params.max_price > 0) qs.set("max_price", String(params.max_price));
+  if (params.min_rating && params.min_rating > 0) qs.set("min_rating", String(params.min_rating));
+  if (params.max_eta_minutes && params.max_eta_minutes > 0) qs.set("max_eta_minutes", String(params.max_eta_minutes));
+  if (params.open_only !== undefined) qs.set("open_only", String(params.open_only));
+  if (params.limit && params.limit > 0) qs.set("limit", String(params.limit));
+  const query = qs.toString();
+  return request<{ restaurants: RestaurantSummary[] }>(
+    `/api/restaurants${query ? `?${query}` : ""}`,
+    { token, baseUrl }
+  );
+}
+
+export function getRestaurantMenu(
+  token: string,
+  restaurantId: string,
+  safeOnly = false,
+  baseUrl?: string
+): Promise<MenuResponse> {
+  const qs = safeOnly ? "?safe_only=true" : "";
+  return request<MenuResponse>(
+    `/api/restaurants/${encodeURIComponent(restaurantId)}/menu${qs}`,
+    { token, baseUrl }
+  );
+}
+
+export function createGroupOrder(
+  token: string,
+  payload: { restaurant_id?: string; copy_host_cart?: boolean },
+  baseUrl?: string
+): Promise<CreateGroupResponse> {
+  return request<CreateGroupResponse>("/api/groups", {
+    method: "POST",
+    token,
+    body: JSON.stringify(payload),
+    baseUrl,
+  });
+}
+
+export function getGroupOrder(
+  code: string,
+  baseUrl?: string
+): Promise<GroupOrder> {
+  return request<GroupOrder>(`/api/groups/${encodeURIComponent(code)}`, {
+    baseUrl,
+  });
+}
+
+export function addGroupOrderItem(
+  code: string,
+  payload: {
+    participant_name: string;
+    dish_id: string;
+    quantity?: number;
+    mode?: "add" | "set";
+  },
+  baseUrl?: string
+): Promise<GroupOrder> {
+  return request<GroupOrder>(`/api/groups/${encodeURIComponent(code)}/items`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+    baseUrl,
+  });
+}
+
+export function checkoutGroupOrder(
+  token: string,
+  code: string,
+  baseUrl?: string
+): Promise<PreviewOrderResponse> {
+  return request<PreviewOrderResponse>(
+    `/api/groups/${encodeURIComponent(code)}/checkout`,
+    { method: "POST", token, baseUrl }
+  );
+}
+
+export function placeGroupOrder(
+  token: string,
+  code: string,
+  payload: { confirmation_id: string; confirm_high_value?: boolean },
+  baseUrl?: string
+): Promise<{ order: Order; group: GroupOrder }> {
+  return request<{ order: Order; group: GroupOrder }>(
+    `/api/groups/${encodeURIComponent(code)}/place`,
+    {
+      method: "POST",
+      token,
+      body: JSON.stringify(payload),
+      baseUrl,
+    }
+  );
+}
+
+export function subscribeGroupStream(
+  code: string,
+  handlers: {
+    onUpdate: (group: GroupOrder) => void;
+    onError?: (err: unknown) => void;
+  },
+  baseUrl: string = DEFAULT_BACKEND_URL
+): () => void {
+  const controller = new AbortController();
+
+  (async () => {
+    try {
+      const res = await fetch(
+        `${baseUrl}/api/groups/${encodeURIComponent(code)}/stream`,
+        {
+          method: "GET",
+          headers: { Accept: "text/event-stream" },
+          signal: controller.signal,
+        }
+      );
+      if (!res.ok || !res.body) return;
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const frames = buffer.split("\n\n");
+        buffer = frames.pop() ?? "";
+        for (const frame of frames) {
+          const lines = frame.split("\n");
+          let eventType = "message";
+          const dataLines: string[] = [];
+          for (const line of lines) {
+            if (line.startsWith(":") || line.trim() === "") continue;
+            if (line.startsWith("event:")) eventType = line.slice(6).trim();
+            else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+          }
+          if (eventType === "group" && dataLines.length > 0) {
+            handlers.onUpdate(JSON.parse(dataLines.join("\n")) as GroupOrder);
+          }
+        }
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) handlers.onError?.(err);
+    }
+  })();
+
+  return () => controller.abort();
+}
+
 export function cancelOrder(
   token: string,
   orderId: string,

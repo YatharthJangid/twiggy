@@ -1,30 +1,21 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
+import { motion, AnimatePresence } from "framer-motion";
 import {
-  ShieldCheck,
   CloudSun,
   ShoppingBag,
   MessageSquare,
   AlertTriangle,
-  Sparkles,
+  RotateCcw,
+  ArrowRight,
+  Star,
 } from "lucide-react";
-import {
-  addToCart,
-  cancelOrder,
-  getCart,
-  getProfile,
-  listOrders,
-  subscribeOrderStream,
-  type AuthResponse,
-  type Cart,
-  type Order,
-  type OrderStatus,
-  type UserProfile,
-} from "@/lib/api";
-import { formatAllergenLabel, formatDietLabel } from "@/lib/constants";
+import { getOrder, searchRestaurants, type RestaurantSummary } from "@/lib/api";
+import { useApp } from "@/lib/store";
 import {
   extractMenuDishes,
   extractPlacedOrderId,
@@ -33,18 +24,18 @@ import {
   normalizeToolPart,
   type PreviewReceiptData,
 } from "@/lib/tool-parts";
-import { TopBar } from "@/components/TopBar";
-import { AuthModal } from "@/components/AuthModal";
-import { ProfileDrawer } from "@/components/ProfileDrawer";
+import { AppShell } from "@/components/AppShell";
 import { CartPanel } from "@/components/CartPanel";
-import { OrderTracker } from "@/components/OrderTracker";
-import { ToolTracePill } from "@/components/ToolTracePill";
-import { DishStrip, RestaurantStrip } from "@/components/InlineCatalogStrip";
+import { OrderTracker, getStatusHeadline } from "@/components/OrderTracker";
+import { ToolTraceAccordion } from "@/components/ToolTraceAccordion";
+import {
+  DishGrid,
+  InlineMenuPanel,
+  RestaurantGrid,
+} from "@/components/InlineCatalogStrip";
 import { ReceiptCard } from "@/components/ReceiptCard";
 import { ChatComposer } from "@/components/ChatComposer";
 import { MarkdownText } from "@/components/MarkdownText";
-
-const TOKEN_STORAGE_KEY = "twiggy_genie_jwt";
 
 interface SuggestionPill {
   id: string;
@@ -53,93 +44,53 @@ interface SuggestionPill {
   language: "en" | "hinglish";
 }
 
-interface StatusFeedEvent {
-  id: string;
-  orderId: string;
-  status: OrderStatus;
-  text: string;
-}
+function GenieWorkbench() {
+  const {
+    token,
+    profile,
+    cart,
+    busyDishId,
+    recentOrders,
+    activeOrder,
+    cancellingId,
+    basketOpen,
+    setBasketOpen,
+    toggleBasket,
+    ttsEnabled,
+    setSelectedOrderId,
+    showOrderSuccess,
+    refreshCart,
+    refreshOrders,
+    addDishToCart,
+    updateCartItemQty,
+    cancelActiveOrder,
+    startGroupOrder,
+  } = useApp();
 
-const STATUS_LABELS: Record<OrderStatus, string> = {
-  PLACED: "Order placed",
-  ACCEPTED: "Restaurant accepted",
-  PREPARING: "Kitchen is preparing",
-  OUT_FOR_DELIVERY: "Out for delivery",
-  DELIVERED: "Delivered",
-  CANCELLED: "Order cancelled",
-};
-
-function Workbench({
-  token,
-  profile,
-  onProfileUpdated,
-  onSwitchSession,
-  onLogout,
-}: {
-  token: string;
-  profile: UserProfile;
-  onProfileUpdated: (p: UserProfile) => void;
-  onSwitchSession: (auth: AuthResponse) => void;
-  onLogout: () => void;
-}) {
   const [input, setInput] = useState("");
-  const [profileOpen, setProfileOpen] = useState(false);
-  const [ttsEnabled, setTtsEnabled] = useState(false);
   const [mobileTab, setMobileTab] = useState<"chat" | "cart">("chat");
-
-  const [cart, setCart] = useState<Cart | null>(null);
-  const [busyDishId, setBusyDishId] = useState<string | null>(null);
-  const [recentOrders, setRecentOrders] = useState<Order[]>([]);
-  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
-  const [cancellingId, setCancellingId] = useState<string | null>(null);
-  const [statusEvents, setStatusEvents] = useState<StatusFeedEvent[]>([]);
-
   const [suggestions, setSuggestions] = useState<SuggestionPill[]>([]);
   const [weatherLabel, setWeatherLabel] = useState<string>("");
+  const [openNow, setOpenNow] = useState<RestaurantSummary[]>([]);
+  const [inlineMenuRestId, setInlineMenuRestId] = useState<string | null>(null);
+  const [inlineMenuAnchor, setInlineMenuAnchor] = useState<string>("empty");
 
-  const seenStatusesRef = useRef<Set<string>>(new Set());
   const lastSpokenMsgIdRef = useRef<string | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
+  const authToken = token || "";
   const transport = useMemo(
     () =>
       new DefaultChatTransport({
         api: "/api/chat",
         headers: {
-          Authorization: `Bearer ${token}`,
+          Authorization: `Bearer ${authToken}`,
         },
       }),
-    [token]
+    [authToken]
   );
 
-  const refreshCart = useCallback(async () => {
-    try {
-      const next = await getCart(token);
-      setCart(next);
-    } catch {
-      // ignore transient cart refresh errors
-    }
-  }, [token]);
-
-  const refreshOrders = useCallback(async () => {
-    try {
-      const res = await listOrders(token);
-      const orders = res.orders || [];
-      setRecentOrders(orders);
-      if (orders.length > 0) {
-        const live = orders.find(
-          (o) => o.status !== "DELIVERED" && o.status !== "CANCELLED"
-        );
-        if (live) {
-          setSelectedOrderId((prev) => prev ?? live.id);
-        }
-      }
-    } catch {
-      // ignore transient errors
-    }
-  }, [token]);
-
-  const { messages, sendMessage, setMessages, status, stop, error } = useChat({
+  const { messages, sendMessage, status, stop, error } = useChat({
     transport,
     onFinish: ({ message }) => {
       void refreshCart();
@@ -150,54 +101,65 @@ function Workbench({
           const oid = extractPlacedOrderId(tool.output);
           if (oid) {
             setSelectedOrderId(oid);
+            if (authToken) {
+              getOrder(authToken, oid)
+                .then((order) => showOrderSuccess(order))
+                .catch(() => {});
+            }
           }
         }
       }
     },
   });
 
+  // Abort any active stream on unmount (e.g. New chat reset)
+  useEffect(() => {
+    return () => {
+      stop();
+    };
+  }, [stop]);
+
   const isStreaming = status === "submitted" || status === "streaming";
 
-  const activeOrderId = useMemo(() => {
-    if (selectedOrderId) return selectedOrderId;
-    for (const msg of [...messages].reverse()) {
-      if (msg.role !== "assistant") continue;
+  // Track active unconsumed receipt for Single Primary CTA Rule
+  const { latestPendingReceiptId, receiptPending } = useMemo(() => {
+    let latestPreviewIdx = -1;
+    let latestPreviewConfId: string | null = null;
+    let latestPlaceIdx = -1;
+
+    messages.forEach((msg, mIdx) => {
+      if (msg.role !== "assistant") return;
       for (const rawPart of msg.parts) {
         const tool = normalizeToolPart(rawPart);
-        if (tool && !tool.isError && tool.toolName === "place_order") {
-          const oid = extractPlacedOrderId(tool.output);
-          if (oid) return oid;
+        if (!tool || tool.isError) continue;
+        if (tool.toolName === "preview_order") {
+          const rec = extractReceipt(tool.output);
+          if (rec) {
+            latestPreviewIdx = mIdx;
+            latestPreviewConfId = rec.confirmation_id;
+          }
+        } else if (tool.toolName === "place_order") {
+          latestPlaceIdx = mIdx;
         }
       }
-    }
-    return null;
-  }, [selectedOrderId, messages]);
+    });
 
-  // Initial load for cart, orders, and contextual craving pills
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      try {
-        const [c, o] = await Promise.all([getCart(token), listOrders(token)]);
-        if (!active) return;
-        setCart(c);
-        const orders = o.orders || [];
-        setRecentOrders(orders);
-        const live = orders.find(
-          (ord) => ord.status !== "DELIVERED" && ord.status !== "CANCELLED"
-        );
-        if (live) setSelectedOrderId((prev) => prev ?? live.id);
-      } catch {
-        // ignore transient errors
-      }
-    })();
-    return () => {
-      active = false;
+    const isPending =
+      latestPreviewConfId !== null &&
+      latestPreviewIdx > latestPlaceIdx &&
+      (cart?.items.length ?? 0) > 0;
+
+    return {
+      latestPendingReceiptId: isPending ? latestPreviewConfId : null,
+      receiptPending: isPending,
     };
-  }, [token]);
+  }, [messages, cart]);
 
+  // Fetch live weather/time craving pills + Open now in <City> 2x3 grid
   useEffect(() => {
+    if (!profile || !token) return;
     let active = true;
+
     fetch(
       `/api/suggestions?city=${encodeURIComponent(profile.city)}&diet=${encodeURIComponent(profile.diet)}`
     )
@@ -212,46 +174,24 @@ function Workbench({
           setWeatherLabel(data.weather?.label || "");
         }
       )
-      .catch(() => {
-        // leave empty gracefully
-      });
+      .catch(() => {});
+
+    searchRestaurants(token, {
+      city: profile.city,
+      open_only: true,
+      limit: 6,
+    })
+      .then((res) => {
+        if (active) setOpenNow(res.restaurants || []);
+      })
+      .catch(() => {});
+
     return () => {
       active = false;
     };
-  }, [profile.city, profile.diet]);
+  }, [profile, token]);
 
-  // Subscribe to live SSE updates for the active order
-  useEffect(() => {
-    if (!activeOrderId) return;
-    const unsub = subscribeOrderStream(token, activeOrderId, {
-      onStatus: (updated) => {
-        setRecentOrders((prev) => {
-          const idx = prev.findIndex((o) => o.id === updated.id);
-          if (idx === -1) return [updated, ...prev];
-          const copy = [...prev];
-          copy[idx] = updated;
-          return copy;
-        });
-
-        const key = `${updated.id}:${updated.status}`;
-        if (!seenStatusesRef.current.has(key)) {
-          seenStatusesRef.current.add(key);
-          setStatusEvents((prev) => [
-            ...prev,
-            {
-              id: key,
-              orderId: updated.id,
-              status: updated.status,
-              text: `${updated.id} · ${STATUS_LABELS[updated.status] || updated.status}`,
-            },
-          ]);
-        }
-      },
-    });
-    return unsub;
-  }, [activeOrderId, token]);
-
-  // Optional Voice Auto-Speak (TTS) on completed Genie reply
+  // Optional Voice Auto-Speak (TTS)
   useEffect(() => {
     if (!ttsEnabled || status !== "ready") return;
     const last = [...messages].reverse().find((m) => m.role === "assistant");
@@ -270,13 +210,15 @@ function Workbench({
       utt.lang = "en-IN";
       window.speechSynthesis.speak(utt);
     } catch {
-      // ignore unsupported TTS environments
+      // ignore unsupported TTS
     }
   }, [messages, status, ttsEnabled]);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, statusEvents, isStreaming]);
+    if (messages.length > 0) {
+      chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [messages, isStreaming]);
 
   const handleSend = useCallback(
     (text: string) => {
@@ -287,93 +229,32 @@ function Workbench({
     [sendMessage]
   );
 
-  const handleNewChat = () => {
-    setMessages([]);
-    setStatusEvents([]);
-    setInput("");
-  };
-
-  const handleAddDish = async (dishId: string) => {
-    setBusyDishId(dishId);
-    try {
-      const updated = await addToCart(token, { dish_id: dishId, quantity: 1 });
-      setCart(updated);
-    } finally {
-      setBusyDishId(null);
-    }
-  };
-
-  const handleUpdateQty = async (dishId: string, nextQty: number) => {
-    setBusyDishId(dishId);
-    try {
-      const updated = await addToCart(token, {
-        dish_id: dishId,
-        quantity: Math.max(0, nextQty),
-        mode: "set",
-      });
-      setCart(updated);
-    } catch {
-      void refreshCart();
-    } finally {
-      setBusyDishId(null);
-    }
-  };
-
-  const handleCancelOrder = async (orderId: string) => {
-    setCancellingId(orderId);
-    try {
-      const updated = await cancelOrder(token, orderId);
-      setRecentOrders((prev) =>
-        prev.map((o) => (o.id === updated.id ? updated : o))
-      );
-    } finally {
-      setCancellingId(null);
-    }
-  };
-
   const handleConfirmReceipt = (receipt: PreviewReceiptData) => {
     if (receipt.requires_high_value_confirmation) {
-      handleSend(
-        `Yes, I explicitly confirm the high-value order over ₹2,000 (₹${receipt.total_inr}, confirmation_id: ${receipt.confirmation_id}). Place the order with confirm_high_value=true.`
-      );
+      handleSend("Yes, confirm and place this high-value order over ₹2,000.");
     } else {
-      handleSend(
-        `Yes, confirm and place the order (₹${receipt.total_inr}, confirmation_id: ${receipt.confirmation_id}).`
-      );
+      handleSend("Yes, confirm and place the order.");
     }
   };
 
-  const activeOrder =
-    recentOrders.find((o) => o.id === activeOrderId) || null;
+  if (!profile || !token) return null;
+
   const cartCount =
     cart?.items.reduce((acc, item) => acc + item.quantity, 0) ?? 0;
+  const lastPastOrder = recentOrders[0] || null;
+  const shortTemp = weatherLabel.split("·").pop()?.trim() || weatherLabel;
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#FAF8F5]">
-      <TopBar
-        profile={profile}
-        ttsEnabled={ttsEnabled}
-        onToggleTTS={() => {
-          setTtsEnabled((v) => {
-            if (v && typeof window !== "undefined") {
-              window.speechSynthesis?.cancel();
-            }
-            return !v;
-          });
-        }}
-        onNewChat={handleNewChat}
-        onOpenProfile={() => setProfileOpen(true)}
-      />
-
+    <>
       {/* Mobile tab switcher */}
-      <div className="flex border-b border-[#E7E5E4] bg-[#FFFFFF] lg:hidden">
+      <div className="flex border-b border-[#EEEEEE] bg-[#FFFFFF] lg:hidden">
         <button
           type="button"
           onClick={() => setMobileTab("chat")}
-          className={`flex flex-1 items-center justify-center gap-1.5 py-2.5 text-xs font-semibold ${
+          className={`flex flex-1 items-center justify-center gap-1.5 py-2.5 text-[13px] font-semibold ${
             mobileTab === "chat"
-              ? "border-b-2 border-[#E85D04] text-[#1C1917]"
-              : "text-[#57534E]"
+              ? "border-b-2 border-[#000000] text-[#000000]"
+              : "text-[#545454]"
           }`}
         >
           <MessageSquare className="h-3.5 w-3.5" />
@@ -382,70 +263,190 @@ function Workbench({
         <button
           type="button"
           onClick={() => setMobileTab("cart")}
-          className={`flex flex-1 items-center justify-center gap-1.5 py-2.5 text-xs font-semibold ${
+          className={`flex flex-1 items-center justify-center gap-1.5 py-2.5 text-[13px] font-semibold ${
             mobileTab === "cart"
-              ? "border-b-2 border-[#E85D04] text-[#1C1917]"
-              : "text-[#57534E]"
+              ? "border-b-2 border-[#000000] text-[#000000]"
+              : "text-[#545454]"
           }`}
         >
           <ShoppingBag className="h-3.5 w-3.5" />
-          Cart
+          Basket
           {cartCount > 0 && (
-            <span className="rounded-full bg-[#E85D04] px-1.5 py-0.5 font-mono text-[10px] text-white tabular-nums">
+            <span className="rounded-full bg-[#000000] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#FFFFFF] tabular-nums">
               {cartCount}
             </span>
           )}
         </button>
       </div>
 
-      {/* Asymmetric 62% / 38% Desktop Workbench */}
-      <div className="flex flex-1">
-        {/* Left Pane: 62% Genie Chat Workbench */}
+      {/* Fluid Collapsible Split Layout */}
+      <div className="relative flex flex-1 overflow-x-clip">
+        {/* Left Pane: Genie Answer & Ordering Stream (fluidly expands when basket collapses) */}
         <main
-          className={`flex min-h-[calc(100vh-56px)] flex-1 flex-col lg:w-[62%] lg:flex-none ${
+          className={`relative flex min-h-[calc(100vh-56px)] min-w-0 flex-1 flex-col ${
             mobileTab === "cart" ? "hidden lg:flex" : "flex"
           }`}
         >
-          <div className="flex-1 overflow-y-auto px-4 py-6 lg:px-6">
-            <div className="mx-auto max-w-[680px]">
-              {/* Empty State */}
-              {messages.length === 0 ? (
-                <div className="pt-10 sm:pt-16">
-                  <div className="flex items-center gap-2 text-xs font-medium text-[#57534E]">
-                    {weatherLabel && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-[#F3F0EA] px-2.5 py-1 font-mono text-[11px] tabular-nums">
-                        <CloudSun className="h-3.5 w-3.5 text-[#E85D04]" />
-                        {weatherLabel} · {profile.city}
-                      </span>
-                    )}
-                  </div>
+          {/* Floating Basket Pill when right pane is collapsed on desktop */}
+          <AnimatePresence>
+            {!basketOpen && (
+              <motion.button
+                type="button"
+                initial={{ opacity: 0, y: -8, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -8, scale: 0.96 }}
+                transition={{ duration: 0.2 }}
+                onClick={toggleBasket}
+                className="fixed right-5 top-[72px] z-20 hidden items-center gap-2 rounded-full bg-[#000000] px-4 py-2.5 text-[13px] font-semibold text-[#FFFFFF] shadow-[0_6px_20px_rgba(0,0,0,0.14)] transition-colors hover:bg-[#1F1F1F] lg:inline-flex"
+              >
+                <ShoppingBag className="h-4 w-4" />
+                <span className="tabular-nums">
+                  {cartCount > 0
+                    ? `Basket · ${cartCount} ${cartCount === 1 ? "item" : "items"} · ₹${cart?.total_inr ?? 0}`
+                    : "Basket"}
+                </span>
+              </motion.button>
+            )}
+          </AnimatePresence>
 
+          <div className="flex-1 overflow-y-auto px-4 py-6 lg:px-8">
+            <div className="mx-auto max-w-[740px]">
+              {messages.length === 0 ? (
+                <div className="pt-8 sm:pt-12">
                   <h1
-                    className="mt-4 text-3xl font-bold tracking-[-0.03em] text-[#1C1917] sm:text-[34px]"
+                    className="text-[32px] font-bold leading-tight tracking-[-0.03em] text-[#000000] sm:text-[38px]"
                     style={{ fontFamily: "var(--font-display)" }}
                   >
-                    What are you craving?
+                    What are you craving in {profile.city}?
                   </h1>
 
-                  <div className="mt-6 flex flex-wrap gap-2">
+                  {/* 4 Weather / Time Craving Pills (clean DM Sans — no font-mono) */}
+                  <div className="mt-5 flex flex-wrap gap-2">
                     {suggestions.map((pill) => (
                       <button
                         key={pill.id}
                         type="button"
                         onClick={() => handleSend(pill.prompt)}
-                        className={`rounded-full border px-4 py-2 text-[13px] font-medium transition-colors ${
-                          pill.language === "hinglish"
-                            ? "border-[#E85D04]/35 bg-[#FFF7ED] text-[#E85D04] hover:border-[#E85D04]"
-                            : "border-[#E7E5E4] bg-[#FFFFFF] text-[#1C1917] hover:border-[#E85D04] hover:text-[#E85D04]"
-                        }`}
+                        className="inline-flex items-center gap-2 rounded-full bg-[#F6F6F6] px-4 py-2.5 text-[13.5px] font-medium text-[#000000] transition-colors hover:bg-[#EEEEEE]"
                       >
-                        {pill.label}
+                        {pill.id === "weather" && shortTemp && (
+                          <>
+                            <span className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#000000] tabular-nums">
+                              <CloudSun className="h-3.5 w-3.5 text-[#545454]" />
+                              {shortTemp}
+                            </span>
+                            <span className="h-3.5 w-px bg-[#D4D4D4]" />
+                          </>
+                        )}
+                        <span>{pill.label}</span>
                       </button>
                     ))}
+
+                    {lastPastOrder && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSend(
+                            `Order again from ${lastPastOrder.restaurant_name || "my last restaurant"}`
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[#EEEEEE] bg-[#FFFFFF] px-4 py-2.5 text-[13.5px] font-medium text-[#000000] transition-colors hover:bg-[#F6F6F6]"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5 text-[#545454]" />
+                        <span>
+                          Order again ·{" "}
+                          {lastPastOrder.restaurant_name || "Last order"}
+                        </span>
+                      </button>
+                    )}
                   </div>
+
+                  {/* Open Now in <City> 2x3 Storefront Preview */}
+                  {openNow.length > 0 && (
+                    <div className="mt-10">
+                      <div className="mb-3 flex items-center justify-between">
+                        <h2
+                          className="text-[18px] font-bold tracking-[-0.02em] text-[#000000]"
+                          style={{ fontFamily: "var(--font-display)" }}
+                        >
+                          Open now in {profile.city}
+                        </h2>
+                        <Link
+                          href="/browse"
+                          className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#545454] transition-colors hover:text-[#000000]"
+                        >
+                          Browse all
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </Link>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        {openNow.map((r) => {
+                          const selected =
+                            inlineMenuRestId === r.id &&
+                            inlineMenuAnchor === "empty";
+                          return (
+                            <button
+                              key={r.id}
+                              type="button"
+                              onClick={() => {
+                                if (selected) {
+                                  setInlineMenuRestId(null);
+                                } else {
+                                  setInlineMenuRestId(r.id);
+                                  setInlineMenuAnchor("empty");
+                                }
+                              }}
+                              className={`flex flex-col justify-between rounded-2xl border p-4 text-left transition-colors ${
+                                selected
+                                  ? "border-[#000000] bg-[#FAFAFA]"
+                                  : "border-[#EEEEEE] bg-[#FFFFFF] hover:border-[#D4D4D4] hover:bg-[#FAFAFA]"
+                              }`}
+                            >
+                              <div>
+                                <div
+                                  className="truncate text-[15px] font-bold tracking-[-0.015em] text-[#000000]"
+                                  style={{ fontFamily: "var(--font-display)" }}
+                                >
+                                  {r.name}
+                                </div>
+                                <div className="mt-0.5 text-[12.5px] text-[#545454]">
+                                  {r.cuisine}
+                                </div>
+                              </div>
+                              <div className="mt-3 flex items-center gap-1.5 text-[12.5px] text-[#545454] tabular-nums">
+                                <span className="inline-flex items-center gap-0.5 font-medium text-[#111111]">
+                                  <Star className="h-3 w-3 fill-[#111111] text-[#111111]" />
+                                  {r.rating.toFixed(1)}
+                                </span>
+                                <span>·</span>
+                                <span>{r.min_eta_minutes} min</span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <AnimatePresence>
+                        {inlineMenuRestId && inlineMenuAnchor === "empty" && (
+                          <InlineMenuPanel
+                            key={`inline-${inlineMenuRestId}`}
+                            token={token}
+                            restaurantId={inlineMenuRestId}
+                            cart={cart}
+                            onClose={() => setInlineMenuRestId(null)}
+                            onAddDish={async (dishId, opts) => {
+                              await addDishToCart(dishId, opts);
+                            }}
+                            onUpdateQty={updateCartItemQty}
+                          />
+                        )}
+                      </AnimatePresence>
+                    </div>
+                  )}
                 </div>
               ) : (
-                <div className="space-y-6">
+                <div className="space-y-7">
                   {messages.map((msg) => {
                     if (msg.role === "user") {
                       const text = msg.parts
@@ -454,14 +455,13 @@ function Workbench({
                         .join("");
                       return (
                         <div key={msg.id} className="flex justify-end">
-                          <div className="max-w-[82%] rounded-2xl rounded-br-sm bg-[#F3F0EA] px-4 py-2.5 text-[14px] leading-relaxed text-[#1C1917]">
+                          <div className="max-w-[80%] rounded-3xl bg-[#F3F3F3] px-4 py-2.5 text-[15px] leading-relaxed text-[#000000]">
                             {text}
                           </div>
                         </div>
                       );
                     }
 
-                    // Assistant message: render text, tool trace pills, inline catalog strips, receipt card
                     const tools = msg.parts
                       .map((p) => normalizeToolPart(p))
                       .filter((t): t is NonNullable<typeof t> => t !== null);
@@ -470,13 +470,19 @@ function Workbench({
                     );
 
                     return (
-                      <div key={msg.id} className="space-y-2">
-                        {tools.length > 0 && (
-                          <div className="flex flex-wrap gap-1.5">
-                            {tools.map((tool) => (
-                              <ToolTracePill key={tool.toolCallId} tool={tool} />
-                            ))}
-                          </div>
+                      <div key={msg.id} className="space-y-2.5">
+                        <ToolTraceAccordion
+                          tools={tools}
+                          defaultCity={profile.city}
+                        />
+
+                        {textBlocks.map((p, idx) =>
+                          p.type === "text" ? (
+                            <MarkdownText
+                              key={`${msg.id}-t-${idx}`}
+                              text={p.text}
+                            />
+                          ) : null
                         )}
 
                         {tools.map((tool) => {
@@ -485,34 +491,71 @@ function Workbench({
                             const rests = extractRestaurants(tool.output);
                             if (rests.length === 0) return null;
                             return (
-                              <RestaurantStrip
-                                key={`rest-${tool.toolCallId}`}
-                                restaurants={rests}
-                                onInspectMenu={(r) =>
-                                  handleSend(`Show me the safe menu for ${r.name} (${r.id})`)
-                                }
-                              />
+                              <div key={`rest-${tool.toolCallId}`}>
+                                <RestaurantGrid
+                                  restaurants={rests}
+                                  activeRestaurantId={
+                                    inlineMenuAnchor === tool.toolCallId
+                                      ? inlineMenuRestId
+                                      : null
+                                  }
+                                  onSelectRestaurant={(r) => {
+                                    if (
+                                      inlineMenuRestId === r.id &&
+                                      inlineMenuAnchor === tool.toolCallId
+                                    ) {
+                                      setInlineMenuRestId(null);
+                                    } else {
+                                      setInlineMenuRestId(r.id);
+                                      setInlineMenuAnchor(tool.toolCallId);
+                                    }
+                                  }}
+                                />
+                                <AnimatePresence>
+                                  {inlineMenuRestId &&
+                                    inlineMenuAnchor === tool.toolCallId && (
+                                      <InlineMenuPanel
+                                        key={`menu-${inlineMenuRestId}`}
+                                        token={token}
+                                        restaurantId={inlineMenuRestId}
+                                        cart={cart}
+                                        onClose={() => setInlineMenuRestId(null)}
+                                        onAddDish={async (dishId, opts) => {
+                                          await addDishToCart(dishId, opts);
+                                        }}
+                                        onUpdateQty={updateCartItemQty}
+                                      />
+                                    )}
+                                </AnimatePresence>
+                              </div>
                             );
                           }
                           if (tool.toolName === "get_menu") {
                             const menu = extractMenuDishes(tool.output);
                             if (!menu || menu.dishes.length === 0) return null;
                             return (
-                              <DishStrip
+                              <DishGrid
                                 key={`menu-${tool.toolCallId}`}
                                 restaurantName={menu.restaurantName}
                                 dishes={menu.dishes}
-                                onAddDish={handleAddDish}
+                                cart={cart}
+                                onAddDish={async (dishId, opts) => {
+                                  await addDishToCart(dishId, opts);
+                                }}
+                                onUpdateQty={updateCartItemQty}
                               />
                             );
                           }
                           if (tool.toolName === "preview_order") {
                             const receipt = extractReceipt(tool.output);
                             if (!receipt) return null;
+                            const isActiveReceipt =
+                              receipt.confirmation_id === latestPendingReceiptId;
                             return (
                               <ReceiptCard
                                 key={`rec-${tool.toolCallId}`}
                                 receipt={receipt}
+                                consumed={!isActiveReceipt}
                                 disabled={isStreaming}
                                 onConfirm={handleConfirmReceipt}
                               />
@@ -520,35 +563,41 @@ function Workbench({
                           }
                           return null;
                         })}
-
-                        {textBlocks.map((p, idx) =>
-                          p.type === "text" ? (
-                            <MarkdownText key={`${msg.id}-t-${idx}`} text={p.text} />
-                          ) : null
-                        )}
                       </div>
                     );
                   })}
 
-                  {/* Concise live SSE status pills */}
-                  {statusEvents.map((ev) => (
-                    <div key={ev.id} className="flex justify-center">
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E7E5E4] bg-[#FFFFFF] px-3 py-1 font-mono text-[11px] font-medium text-[#1C1917] tabular-nums">
-                        <Sparkles className="h-3 w-3 text-[#E85D04]" />
-                        {ev.text}
-                      </span>
-                    </div>
-                  ))}
+                  {/* Single in-place-updating live order status pill */}
+                  {activeOrder &&
+                    activeOrder.status !== "DELIVERED" &&
+                    activeOrder.status !== "CANCELLED" && (
+                      <div className="flex justify-start">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBasketOpen(true);
+                            setMobileTab("cart");
+                          }}
+                          className="inline-flex items-center gap-2 rounded-full bg-[#E6F5EC] px-3.5 py-1.5 text-[12.5px] font-semibold text-[#05944F] transition-opacity hover:opacity-90"
+                        >
+                          <span className="h-2 w-2 animate-pulse rounded-full bg-[#05944F]" />
+                          <span>{getStatusHeadline(activeOrder.status)}</span>
+                          <span className="text-[12px] font-medium tabular-nums opacity-85">
+                            · {activeOrder.eta_minutes} min
+                          </span>
+                        </button>
+                      </div>
+                    )}
 
                   {status === "submitted" && (
-                    <div className="flex items-center gap-2 font-mono text-xs text-[#57534E]">
-                      <span className="h-2 w-2 animate-pulse rounded-full bg-[#E85D04]" />
-                      Thinking…
+                    <div className="flex items-center gap-2 text-[13.5px] font-medium text-[#545454]">
+                      <span className="h-2 w-2 animate-pulse rounded-full bg-[#000000]" />
+                      Searching…
                     </div>
                   )}
 
                   {error && (
-                    <div className="flex items-center gap-2 rounded-lg border border-[#F59E0B]/40 bg-[#FFFBEB] px-3 py-2 text-xs font-medium text-[#B45309]">
+                    <div className="flex items-center gap-2 rounded-xl bg-[#FEF3C7] px-3.5 py-2.5 text-[12.5px] font-medium text-[#B45309]">
                       <AlertTriangle className="h-4 w-4 shrink-0" />
                       {error.message}
                     </div>
@@ -569,127 +618,89 @@ function Workbench({
           />
         </main>
 
-        {/* Right Pane: 38% Sticky #FFFFFF Panel */}
-        <aside
-          className={`w-full border-l border-[#E7E5E4] bg-[#FFFFFF] lg:sticky lg:top-14 lg:block lg:h-[calc(100vh-56px)] lg:w-[38%] lg:overflow-y-auto ${
-            mobileTab === "chat" ? "hidden lg:block" : "block"
+        {/* Right Pane: Smoothly Collapsible Sticky Basket & Order Tracker */}
+        <motion.aside
+          initial={false}
+          animate={{
+            width: basketOpen ? "36%" : "0px",
+            opacity: basketOpen ? 1 : 0,
+          }}
+          transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+          className={`hidden shrink-0 overflow-hidden bg-[#FFFFFF] lg:sticky lg:top-14 lg:block lg:h-[calc(100vh-56px)] ${
+            basketOpen ? "border-l border-[#EEEEEE]" : "border-l-0"
           }`}
         >
-          {/* Server Guardrail Shield Strip */}
-          <div className="flex items-center gap-2 border-b border-[#E7E5E4] bg-[#FAF8F5] px-5 py-3">
-            <ShieldCheck className="h-4 w-4 shrink-0 text-[#15803D]" />
-            <span className="truncate font-mono text-[11px] font-medium text-[#1C1917] tabular-nums">
-              Enforced in Go · {formatDietLabel(profile.diet)}
-              {profile.allergens.length > 0
-                ? ` · Blocked: ${profile.allergens.map(formatAllergenLabel).join(", ")}`
-                : " · No allergens"}
-            </span>
+          <div className="h-full w-full min-w-[340px] overflow-y-auto">
+            <CartPanel
+              cart={cart}
+              busyDishId={busyDishId}
+              receiptPending={receiptPending}
+              onUpdateQty={(dishId, qty) => void updateCartItemQty(dishId, qty)}
+              onPreviewOrder={() =>
+                handleSend("Preview my current basket and show the order summary.")
+              }
+              onStartGroupOrder={
+                cart?.restaurant_id
+                  ? async () => {
+                      await startGroupOrder(cart.restaurant_id!, true);
+                    }
+                  : undefined
+              }
+              onCollapse={() => setBasketOpen(false)}
+            />
+
+            <OrderTracker
+              activeOrder={activeOrder}
+              recentOrders={recentOrders}
+              cancellingId={cancellingId}
+              onCancelOrder={(id) => void cancelActiveOrder(id)}
+              onSelectOrder={(ord) => setSelectedOrderId(ord.id)}
+            />
           </div>
+        </motion.aside>
 
-          <CartPanel
-            cart={cart}
-            busyDishId={busyDishId}
-            onUpdateQty={handleUpdateQty}
-            onPreviewOrder={() =>
-              handleSend("Preview my current cart and show me the receipt.")
-            }
-          />
-
-          <OrderTracker
-            activeOrder={activeOrder}
-            recentOrders={recentOrders}
-            cancellingId={cancellingId}
-            onCancelOrder={handleCancelOrder}
-            onSelectOrder={(ord) => setSelectedOrderId(ord.id)}
-          />
-        </aside>
+        {/* Mobile Basket Tab */}
+        {mobileTab === "cart" && (
+          <aside className="w-full bg-[#FFFFFF] lg:hidden">
+            <CartPanel
+              cart={cart}
+              busyDishId={busyDishId}
+              receiptPending={receiptPending}
+              onUpdateQty={(dishId, qty) => void updateCartItemQty(dishId, qty)}
+              onPreviewOrder={() =>
+                handleSend("Preview my current basket and show the order summary.")
+              }
+              onStartGroupOrder={
+                cart?.restaurant_id
+                  ? async () => {
+                      await startGroupOrder(cart.restaurant_id!, true);
+                    }
+                  : undefined
+              }
+            />
+            <OrderTracker
+              activeOrder={activeOrder}
+              recentOrders={recentOrders}
+              cancellingId={cancellingId}
+              onCancelOrder={(id) => void cancelActiveOrder(id)}
+              onSelectOrder={(ord) => setSelectedOrderId(ord.id)}
+            />
+          </aside>
+        )}
       </div>
-
-      <ProfileDrawer
-        open={profileOpen}
-        token={token}
-        profile={profile}
-        onClose={() => setProfileOpen(false)}
-        onProfileUpdated={onProfileUpdated}
-        onSwitchSession={onSwitchSession}
-        onLogout={onLogout}
-      />
-    </div>
+    </>
   );
 }
 
+function HomeContent() {
+  const { profile, chatResetKey } = useApp();
+  return <GenieWorkbench key={`${profile?.user_id || "anon"}-${chatResetKey}`} />;
+}
+
 export default function HomePage() {
-  const [token, setToken] = useState<string | null>(null);
-  const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [booting, setBooting] = useState(true);
-
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      const saved = window.localStorage.getItem(TOKEN_STORAGE_KEY);
-      if (!saved) {
-        if (active) setBooting(false);
-        return;
-      }
-      try {
-        const prof = await getProfile(saved);
-        if (!active) return;
-        setToken(saved);
-        setProfile(prof);
-      } catch {
-        window.localStorage.removeItem(TOKEN_STORAGE_KEY);
-      } finally {
-        if (active) setBooting(false);
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const handleAuthenticated = (auth: AuthResponse) => {
-    window.localStorage.setItem(TOKEN_STORAGE_KEY, auth.token);
-    setToken(auth.token);
-    setProfile(auth.profile);
-  };
-
-  const handleLogout = () => {
-    window.localStorage.removeItem(TOKEN_STORAGE_KEY);
-    setToken(null);
-    setProfile(null);
-  };
-
-  if (booting) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[#FAF8F5]">
-        <span className="font-mono text-xs text-[#57534E]">Loading Twiggy Genie…</span>
-      </div>
-    );
-  }
-
-  if (!token || !profile) {
-    return (
-      <div className="min-h-screen bg-[#FAF8F5]">
-        <TopBar
-          profile={null}
-          ttsEnabled={false}
-          onToggleTTS={() => {}}
-          onNewChat={() => {}}
-          onOpenProfile={() => {}}
-        />
-        <AuthModal onAuthenticated={handleAuthenticated} />
-      </div>
-    );
-  }
-
   return (
-    <Workbench
-      key={profile.user_id}
-      token={token}
-      profile={profile}
-      onProfileUpdated={setProfile}
-      onSwitchSession={handleAuthenticated}
-      onLogout={handleLogout}
-    />
+    <AppShell>
+      <HomeContent />
+    </AppShell>
   );
 }

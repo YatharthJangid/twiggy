@@ -95,6 +95,7 @@ type SearchRestaurantsInput struct {
 	MinSpice      *int32  `json:"min_spice"`
 	MaxSpice      *int32  `json:"max_spice"`
 	OpenOnly      *bool   `json:"open_only"`
+	Limit         int     `json:"limit"`
 }
 
 type RestaurantSummary struct {
@@ -112,6 +113,7 @@ type RestaurantSummary struct {
 	PriceBand            int32   `json:"price_band"`
 	TravelMinutes        int     `json:"travel_minutes"`
 	MinETAMinutes        int     `json:"min_eta_minutes"`
+	SafeDishCount        int     `json:"safe_dish_count"`
 	MatchingDishCount    int     `json:"matching_dish_count"`
 }
 

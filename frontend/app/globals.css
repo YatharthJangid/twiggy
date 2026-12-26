@@ -1,20 +1,20 @@
 @import "tailwindcss";
 
 @theme inline {
-  --color-canvas: #FAF8F5;
+  --color-canvas: #FFFFFF;
   --color-surface: #FFFFFF;
-  --color-stone-inset: #F3F0EA;
-  --color-border-hairline: #E7E5E4;
-  --color-ink: #1C1917;
-  --color-ink-muted: #57534E;
-  --color-accent: #E85D04;
-  --color-accent-hover: #D04F00;
-  --color-veg: #15803D;
-  --color-nonveg: #B91C1C;
-  --color-jain-text: #047857;
-  --color-jain-bg: #ECFDF5;
+  --color-surface-soft: #F6F6F6;
+  --color-surface-well: #F3F3F3;
+  --color-border-hairline: #EEEEEE;
+  --color-border-composer: #E2E2E2;
+  --color-ink: #000000;
+  --color-ink-hover: #1F1F1F;
+  --color-ink-muted: #545454;
+  --color-veg: #05944F;
+  --color-veg-bg: #E6F5EC;
+  --color-nonveg: #E11900;
   --color-alert-text: #B45309;
-  --color-alert-bg: #FFFBEB;
+  --color-alert-bg: #FEF3C7;
 
   --font-display: var(--font-display), "Plus Jakarta Sans", system-ui, sans-serif;
   --font-sans: var(--font-sans), "DM Sans", system-ui, sans-serif;
@@ -23,8 +23,8 @@
 
 html,
 body {
-  background-color: #FAF8F5;
-  color: #1C1917;
+  background-color: #FFFFFF;
+  color: #000000;
   color-scheme: light;
 }
 
@@ -32,14 +32,11 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Subtle horizontal scrollbar for inline dish strips */
-.strip-scroll::-webkit-scrollbar {
-  height: 5px;
+/* Hide scrollbars cleanly where used */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
-.strip-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-.strip-scroll::-webkit-scrollbar-thumb {
-  background: #D6D3D1;
-  border-radius: 9999px;
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }

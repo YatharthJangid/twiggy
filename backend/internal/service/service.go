@@ -33,6 +33,7 @@ type Service struct {
 	q             *db.Queries
 	auth          *auth.Manager
 	bus           *OrderEventBus
+	groupBus      *GroupEventBus
 	simulatorTick time.Duration
 	simCtx        context.Context
 	simCancel     context.CancelFunc
@@ -45,6 +46,7 @@ func New(pool *pgxpool.Pool, authMgr *auth.Manager, simulatorTickSec int) *Servi
 		q:             db.New(pool),
 		auth:          authMgr,
 		bus:           NewOrderEventBus(),
+		groupBus:      NewGroupEventBus(),
 		simulatorTick: time.Duration(simulatorTickSec) * time.Second,
 		simCtx:        ctx,
 		simCancel:     cancel,
@@ -57,6 +59,10 @@ func (s *Service) Close() {
 
 func (s *Service) Bus() *OrderEventBus {
 	return s.bus
+}
+
+func (s *Service) GroupBus() *GroupEventBus {
+	return s.groupBus
 }
 
 // ComputeCartHash computes SHA256(restaurant_id + sorted(dish_id:qty:price) + total_inr).
@@ -394,12 +400,14 @@ func (s *Service) SearchRestaurants(ctx context.Context, userID uuid.UUID, in Se
 			strings.Contains(strings.ToLower(r.Cuisine), query)
 
 		minETA := 0
+		safeDishCount := 0
 		matchingSafe := 0
 		for _, d := range dishesByRest[r.ID] {
 			safe, _, _ := guardrails.CheckDishSafety(user.Diet, user.Allergens, d.VegType, d.JainFriendly, d.Allergens, d.Name)
 			if !safe {
 				continue
 			}
+			safeDishCount++
 			eta := guardrails.ETAMinutes(int(d.PrepMinutes), travel)
 			if minETA == 0 || eta < minETA {
 				minETA = eta
@@ -451,8 +459,16 @@ func (s *Service) SearchRestaurants(ctx context.Context, userID uuid.UUID, in Se
 			PriceBand:            r.PriceBand,
 			TravelMinutes:        travel,
 			MinETAMinutes:        minETA,
+			SafeDishCount:        safeDishCount,
 			MatchingDishCount:    matchingSafe,
 		})
+	}
+	limit := in.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	if len(results) > limit {
+		results = results[:limit]
 	}
 	return results, nil
 }

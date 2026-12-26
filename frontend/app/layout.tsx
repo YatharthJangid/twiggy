@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import { Plus_Jakarta_Sans, DM_Sans, JetBrains_Mono } from "next/font/google";
+import { AppProvider } from "@/lib/store";
 import "./globals.css";
 
 const plusJakarta = Plus_Jakarta_Sans({
   subsets: ["latin"],
-  weight: ["500", "600", "700"],
+  weight: ["500", "600", "700", "800"],
   variable: "--font-display",
   display: "swap",
 });
@@ -25,7 +26,7 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: "Twiggy Genie",
-  description: "Dietary-safe, guardrail-enforced food ordering powered by MCP",
+  description: "Guardrail-enforced food ordering powered by MCP",
 };
 
 export default function RootLayout({
@@ -38,8 +39,8 @@ export default function RootLayout({
       lang="en"
       className={`${plusJakarta.variable} ${dmSans.variable} ${jetbrainsMono.variable}`}
     >
-      <body className="bg-[#FAF8F5] text-[#1C1917] font-sans antialiased selection:bg-[#E85D04]/15 selection:text-[#1C1917]">
-        {children}
+      <body className="bg-[#FFFFFF] text-[#000000] font-sans text-[15px] antialiased selection:bg-[#000000]/10 selection:text-[#000000]">
+        <AppProvider>{children}</AppProvider>
       </body>
     </html>
   );

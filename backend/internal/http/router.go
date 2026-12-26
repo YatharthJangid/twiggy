@@ -71,6 +71,97 @@ func NewRouter(svc *service.Service, authMgr *auth.Manager, allowedOrigins []str
 			c.JSON(http.StatusCreated, gin.H{"token": tok, "user_id": uid.String(), "profile": prof})
 		})
 
+		// Public group-order share-code routes (friends can join without signup)
+		api.GET("/groups/:code", func(c *gin.Context) {
+			group, err := svc.GetGroup(c.Request.Context(), c.Param("code"))
+			if err != nil {
+				writeErr(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, group)
+		})
+
+		api.POST("/groups/:code/items", func(c *gin.Context) {
+			var in service.AddGroupItemInput
+			if err := c.ShouldBindJSON(&in); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_JSON"})
+				return
+			}
+			group, err := svc.AddGroupItem(c.Request.Context(), c.Param("code"), in)
+			if err != nil {
+				writeErr(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, group)
+		})
+
+		api.GET("/groups/:code/stream", func(c *gin.Context) {
+			code := strings.ToUpper(strings.TrimSpace(c.Param("code")))
+			current, err := svc.GetGroup(c.Request.Context(), code)
+			if err != nil {
+				writeErr(c, err)
+				return
+			}
+
+			c.Header("Content-Type", "text/event-stream")
+			c.Header("Cache-Control", "no-cache")
+			c.Header("Connection", "keep-alive")
+			c.Header("X-Accel-Buffering", "no")
+
+			flusher, ok := c.Writer.(http.Flusher)
+			if !ok {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "streaming unsupported"})
+				return
+			}
+
+			ch, unsubscribe := svc.GroupBus().Subscribe(code)
+			defer unsubscribe()
+
+			writeSSE := func(event string, payload any) error {
+				b, err := json.Marshal(payload)
+				if err != nil {
+					return err
+				}
+				if _, err := fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", event, b); err != nil {
+					return err
+				}
+				flusher.Flush()
+				return nil
+			}
+
+			if err := writeSSE("group", current); err != nil {
+				return
+			}
+			if current.Status == "ORDERED" || current.Status == "CLOSED" {
+				return
+			}
+
+			heartbeat := time.NewTicker(15 * time.Second)
+			defer heartbeat.Stop()
+
+			for {
+				select {
+				case <-c.Request.Context().Done():
+					return
+				case update, open := <-ch:
+					if !open {
+						return
+					}
+					if err := writeSSE("group", update); err != nil {
+						return
+					}
+					if update.Status == "ORDERED" || update.Status == "CLOSED" {
+						return
+					}
+				case <-heartbeat.C:
+					if _, err := fmt.Fprintf(c.Writer, ": ping\n\n"); err != nil {
+						return
+					}
+					flusher.Flush()
+				}
+			}
+		})
+
 		// Authenticated endpoints
 		authed := api.Group("")
 		authed.Use(authMgr.Middleware())
@@ -137,6 +228,11 @@ func NewRouter(svc *service.Service, authMgr *auth.Manager, allowedOrigins []str
 				if v := c.Query("open_only"); v != "" {
 					b := strings.EqualFold(v, "true") || v == "1"
 					in.OpenOnly = &b
+				}
+				if v := c.Query("limit"); v != "" {
+					if n, err := strconv.Atoi(v); err == nil && n > 0 {
+						in.Limit = n
+					}
 				}
 				res, err := svc.SearchRestaurants(c.Request.Context(), uid, in)
 				if err != nil {
@@ -235,6 +331,47 @@ func NewRouter(svc *service.Service, authMgr *auth.Manager, allowedOrigins []str
 					return
 				}
 				c.JSON(http.StatusOK, order)
+			})
+
+			// Host-only Group Order routes
+			authed.POST("/groups", func(c *gin.Context) {
+				uid, _ := auth.UserIDFromContext(c)
+				var in service.CreateGroupInput
+				if err := c.ShouldBindJSON(&in); err != nil {
+					c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_JSON"})
+					return
+				}
+				res, err := svc.CreateGroup(c.Request.Context(), uid, in)
+				if err != nil {
+					writeErr(c, err)
+					return
+				}
+				c.JSON(http.StatusCreated, res)
+			})
+
+			authed.POST("/groups/:code/checkout", func(c *gin.Context) {
+				uid, _ := auth.UserIDFromContext(c)
+				preview, err := svc.CheckoutGroup(c.Request.Context(), uid, c.Param("code"))
+				if err != nil {
+					writeErr(c, err)
+					return
+				}
+				c.JSON(http.StatusOK, preview)
+			})
+
+			authed.POST("/groups/:code/place", func(c *gin.Context) {
+				uid, _ := auth.UserIDFromContext(c)
+				var in service.PlaceOrderInput
+				if err := c.ShouldBindJSON(&in); err != nil {
+					c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_JSON"})
+					return
+				}
+				order, group, err := svc.PlaceGroupOrder(c.Request.Context(), uid, c.Param("code"), in)
+				if err != nil {
+					writeErr(c, err)
+					return
+				}
+				c.JSON(http.StatusCreated, gin.H{"order": order, "group": group})
 			})
 
 			// SSE stream for live order status updates

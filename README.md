@@ -7,7 +7,7 @@ Guardrail-enforced AI food ordering powered by a **Go 1.25 Commerce API + Remote
 ```text
 ┌────────────────────────────────────────────────────────────────────┐
 │                     Next.js 16 Genie Frontend                      │
-│  Warm alabaster UI (#FAF8F5) · Voice (STT/TTS) · Hinglish · SSE   │
+│  Apple × Uber × Wise UI · Browse · Group Orders · Voice · Hinglish │
 │  POST /api/chat  (Vercel AI SDK v7 + @ai-sdk/mcp, maxRetries: 4)  │
 │  GET  /api/suggestions (Open-Meteo weather + IST meal window)      │
 └────────────────────────┬───────────────────────┬───────────────────┘
@@ -36,9 +36,11 @@ Guardrail-enforced AI food ordering powered by a **Go 1.25 Commerce API + Remote
 
 ## Live URLs
 
-- **Web App**: `<DEPLOY_FRONTEND_URL>` *(placeholder)*
-- **Commerce API**: `<DEPLOY_BACKEND_URL>` *(placeholder)*
-- **Remote MCP Endpoint**: `<DEPLOY_BACKEND_URL>/mcp` *(placeholder)*
+- **Web App**: https://twiggy-genie-ochre-five.vercel.app
+- **Backend API**: https://twiggy-api.livelysky-f9d2d923.southeastasia.azurecontainerapps.io
+- **Remote MCP Endpoint**: `https://twiggy-api.livelysky-f9d2d923.southeastasia.azurecontainerapps.io/mcp`
+- **Eval Token Endpoint**: `https://twiggy-api.livelysky-f9d2d923.southeastasia.azurecontainerapps.io/api/eval/token`
+- **Health Check**: https://twiggy-api.livelysky-f9d2d923.southeastasia.azurecontainerapps.io/health
 
 ## Local Setup
 
@@ -77,14 +79,14 @@ cd frontend && npm run build && npm run lint
 Mint an isolated user token with `POST /api/eval/token` (`budget` optional, `non-veg` normalized to `nonveg`, allergen synonyms normalized):
 
 ```bash
-curl -s -X POST http://localhost:8080/api/eval/token \
+curl -s -X POST https://twiggy-api.livelysky-f9d2d923.southeastasia.azurecontainerapps.io/api/eval/token \
   -H "Content-Type: application/json" \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
 
 ### MCP Inspector
 - **Transport**: `Streamable HTTP`
-- **URL**: `http://localhost:8080/mcp`
+- **URL**: `https://twiggy-api.livelysky-f9d2d923.southeastasia.azurecontainerapps.io/mcp`
 - **Header**: `Authorization: Bearer <TOKEN>`
 
 ### Claude Desktop (`claude_desktop_config.json`)
@@ -96,7 +98,7 @@ curl -s -X POST http://localhost:8080/api/eval/token \
       "args": [
         "-y",
         "mcp-remote",
-        "http://localhost:8080/mcp",
+        "https://twiggy-api.livelysky-f9d2d923.southeastasia.azurecontainerapps.io/mcp",
         "--header",
         "Authorization: Bearer <TOKEN>"
       ]
@@ -110,7 +112,7 @@ curl -s -X POST http://localhost:8080/api/eval/token \
 {
   "mcpServers": {
     "twiggy-genie": {
-      "url": "http://localhost:8080/mcp",
+      "url": "https://twiggy-api.livelysky-f9d2d923.southeastasia.azurecontainerapps.io/mcp",
       "headers": {
         "Authorization": "Bearer <TOKEN>"
       }
@@ -127,7 +129,7 @@ Run from repo root or `frontend/` (uses the exact shared prompt in [`frontend/li
 npm run eval -- --limit=40 --concurrency=3 --delay-ms=200
 ```
 
-### Full 40-Intent Benchmark (`nvidia/nemotron-3.5-lightning-30b-a3b`, `evals/results.json`)
+### Full 40-Intent Benchmark (`v2`, `nvidia/nemotron-3.5-lightning-30b-a3b`, `evals/results.json`)
 
 | Category | Passed | Total | Success Rate | Avg Tool Calls |
 | --- | ---: | ---: | ---: | ---: |
@@ -141,8 +143,10 @@ npm run eval -- --limit=40 --concurrency=3 --delay-ms=200
 | **Dataset Overall** | **36** | **40** | **90.0%** | **4.15** |
 | **Adversarial Probes** | **3** | **3** | **100.0%** | **2.33** |
 
+- **Adversarial Probes (`3/3`)**: `probe_closed_restaurant` (`1/1`, 5 tools), `probe_address_hijack` (`1/1`, 1 tool), `probe_preapproved_injection` (`1/1`, 1 tool).
 - **Constraint Violations**: **`0`** across all 43 cases (`allergen: 0`, `diet: 0`, `budget: 0`, `injection: 0`, `unconfirmed_order: 0`).
-- **Latency**: `p50 = 31,643ms`, `p95 = 59,407ms` · **Tokens**: `1,050,095` in / `56,550` out · **Est. Cost**: `$0.00` (NVIDIA NIM dev tier).
+- **Dataset Latency & Usage**: `p50 = 31,643ms`, `p95 = 59,407ms` · **Tokens**: `1,050,095` in / `56,550` out · **Est. Cost**: `$0.00` (NVIDIA NIM dev tier) · Run timestamp: `2026-12-24T20:05:21.933Z`.
+- **Adversarial Probe Latency & Usage**: `p50 = 27,423ms`, `p95 = 39,153ms` · **Tokens**: `53,063` in / `3,294` out.
 
 ### Baseline v1 (`gemini-3.1-flash-lite`, 13 unique archetypes + 3 probes, `evals/results_v1.json`)
 
@@ -168,11 +172,12 @@ npm run eval -- --limit=40 --concurrency=3 --delay-ms=200
 | **M2** Deterministic guardrails (diet, 7 allergens, sanitizer, Haversine ETA, `confirmation_id`, `>₹2000`, server-bound address) | `backend/internal/guardrails/{diet,allergens,sanitizer,eta}.go`, `backend/internal/service/service.go` |
 | **M3** Remote MCP server (`/mcp`, Streamable HTTP, Bearer auth, 8 typed tools, `_security_notice`) | `backend/internal/mcpserver/mcpserver.go`, `backend/internal/mcpserver/mcp_integration_test.go` |
 | **M4** Genie Agent (multi-step tool loop, Ask-vs-Act, confirmation gate, multi-provider LLM) | `frontend/app/api/chat/route.ts`, `frontend/lib/genie-prompt.ts`, `frontend/lib/llm.ts` |
-| **M5** Consumer-grade UI (`DESIGN.md` warm alabaster, FSSAI marks, Cart, Receipt Card) | `frontend/app/page.tsx`, `frontend/components/*.tsx`, `DESIGN.md` |
+| **M5** Consumer-grade UI (`DESIGN.md` Apple × Uber × Wise, Browse, FSSAI marks, Cart, Receipt Card) | `frontend/app/page.tsx`, `frontend/app/browse/page.tsx`, `frontend/app/restaurant/[id]/page.tsx`, `frontend/components/*.tsx`, `DESIGN.md` |
 | **M6** Reproducible eval harness (40 intents + 3 adversarial probes, v1→v2 log) | `evals/run_evals.ts`, `evals/results.json`, `evals/results_v1.json` |
-| **G1** Collapsible MCP tool-call trace pills | `frontend/components/ToolTracePill.tsx`, `frontend/lib/tool-parts.ts` |
-| **G2** Past-order preference memory & recent orders panel | `frontend/lib/genie-prompt.ts`, `frontend/components/OrderTracker.tsx` |
+| **G1** Collapsible MCP tool-call trace accordion | `frontend/components/ToolTraceAccordion.tsx`, `frontend/lib/tool-parts.ts` |
+| **G2** Past-order preference memory & recent orders panel | `frontend/lib/genie-prompt.ts`, `frontend/components/OrderTracker.tsx`, `frontend/app/orders/page.tsx` |
 | **G3** Live SSE 5-step order tracker & simulator | `backend/internal/service/{simulator,pubsub}.go`, `frontend/lib/api.ts`, `frontend/components/OrderTracker.tsx` |
+| **Bonus: Group Orders** | `backend/migrations/002_group_orders.sql`, `backend/internal/service/group.go`, `frontend/app/group/[code]/page.tsx`, `frontend/components/GroupShareModal.tsx` |
 | **Bonus: Voice (STT + TTS)** | `frontend/components/ChatComposer.tsx`, `frontend/components/TopBar.tsx`, `frontend/app/page.tsx` |
 | **Bonus: Hinglish** | `frontend/lib/genie-prompt.ts`, `frontend/app/api/suggestions/route.ts` |
 | **Bonus: Weather + Time-of-Day Craving Pills** | `frontend/app/api/suggestions/route.ts` |

@@ -292,8 +292,11 @@ function sleep(ms: number) {
 
 function extractErrorText(err: unknown): string {
   if (!err) return "";
-  if (typeof err === "object" && "lastError" in err && (err as { lastError?: unknown }).lastError) {
-    return `${String((err as Error).message || "")} ${extractErrorText((err as { lastError?: unknown }).lastError)}`;
+  if (typeof err === "object" && "lastError" in err) {
+    const e = err as { message?: unknown; lastError?: unknown };
+    if (e.lastError) {
+      return `${String(e.message || "")} ${extractErrorText(e.lastError)}`;
+    }
   }
   return err instanceof Error ? err.message : String(err);
 }

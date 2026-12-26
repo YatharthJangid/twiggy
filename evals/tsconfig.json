@@ -1,0 +1,21 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "esModuleInterop": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "typeRoots": ["../frontend/node_modules/@types"],
+    "types": ["node"],
+    "paths": {
+      "ai": ["../frontend/node_modules/ai"],
+      "@ai-sdk/mcp": ["../frontend/node_modules/@ai-sdk/mcp"],
+      "@ai-sdk/google": ["../frontend/node_modules/@ai-sdk/google"],
+      "@ai-sdk/openai": ["../frontend/node_modules/@ai-sdk/openai"],
+      "zod": ["../frontend/node_modules/zod"]
+    }
+  },
+  "include": ["./**/*.ts"]
+}

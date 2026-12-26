@@ -2,6 +2,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "${SCRIPT_DIR}/.."
 if [[ -f "${SCRIPT_DIR}/.env" ]]; then
   set -a
   # shellcheck disable=SC1091
@@ -47,6 +48,11 @@ JWT_SECRET="${JWT_SECRET:-$(openssl rand -hex 32)}"
 
 if ! command -v az >/dev/null 2>&1; then
   echo "Error: Azure CLI (az) is required. Install it from https://aka.ms/installazurecli" >&2
+  exit 1
+fi
+
+if ! command -v docker >/dev/null 2>&1; then
+  echo "Error: Docker is required to build and push the image to ACR." >&2
   exit 1
 fi
 
@@ -117,9 +123,18 @@ if ! az containerapp env show --name "$ENV_NAME" --resource-group "$RG" >/dev/nu
     --output none
 fi
 
-# Create ACR & build image remotely from repo root (no local Docker required)
-ACR_NAME="${ACR_NAME:-twiggyacr$(openssl rand -hex 3)}"
-if ! az acr show --name "$ACR_NAME" --resource-group "$RG" >/dev/null 2>&1; then
+# Reuse ACR_NAME from deploy/.env if set; otherwise create a new ACR in $RG
+if [[ -z "${ACR_NAME:-}" ]]; then
+  ACR_NAME="twiggyacr$(openssl rand -hex 3)"
+  echo "==> ACR_NAME unset; creating Azure Container Registry '$ACR_NAME'..."
+  az acr create \
+    --resource-group "$RG" \
+    --name "$ACR_NAME" \
+    --sku Basic \
+    --admin-enabled true \
+    --location "$LOCATION" \
+    --output none
+elif ! az acr show --name "$ACR_NAME" --resource-group "$RG" >/dev/null 2>&1; then
   echo "==> Creating Azure Container Registry '$ACR_NAME'..."
   az acr create \
     --resource-group "$RG" \
@@ -128,17 +143,21 @@ if ! az acr show --name "$ACR_NAME" --resource-group "$RG" >/dev/null 2>&1; then
     --admin-enabled true \
     --location "$LOCATION" \
     --output none
+else
+  echo "==> Reusing existing Azure Container Registry '$ACR_NAME'."
 fi
 
 IMAGE_TAG="$(date -u +%Y%m%d%H%M%S)"
 IMAGE="${ACR_NAME}.azurecr.io/${APP_NAME}:${IMAGE_TAG}"
 
-echo "==> Building container image remotely: $IMAGE ..."
-az acr build \
-  --registry "$ACR_NAME" \
-  --image "${APP_NAME}:${IMAGE_TAG}" \
-  --file backend/Dockerfile \
-  .
+echo "==> Logging into Azure Container Registry '$ACR_NAME'..."
+az acr login --name "$ACR_NAME"
+
+echo "==> Building container image locally: $IMAGE ..."
+docker build --network=host --platform linux/amd64 -f backend/Dockerfile -t "$IMAGE" .
+
+echo "==> Pushing container image to ACR: $IMAGE ..."
+docker push "$IMAGE"
 
 ACR_USER="$(az acr credential show --name "$ACR_NAME" --query username -o tsv)"
 ACR_PASS="$(az acr credential show --name "$ACR_NAME" --query 'passwords[0].value' -o tsv)"

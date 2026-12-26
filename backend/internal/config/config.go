@@ -7,12 +7,14 @@ import (
 )
 
 type Config struct {
-	DatabaseURL        string
-	Port               string
-	JWTSecret          string
-	SimulatorTickSec   int
-	DataDir            string
-	CORSAllowedOrigins []string
+	DatabaseURL         string
+	DatabaseURLUnpooled string
+	Port                string
+	JWTSecret           string
+	SimulatorTickSec    int
+	DataDir             string
+	CORSAllowedOrigins  []string
+	AutoMigrateSeed     bool
 }
 
 func Load() Config {
@@ -33,6 +35,11 @@ func Load() Config {
 		dbURL = "postgres://twiggy:twiggy@localhost:5432/twiggy?sslmode=disable"
 	}
 
+	dbURLUnpooled := strings.TrimSpace(os.Getenv("DATABASE_URL_UNPOOLED"))
+	if dbURLUnpooled == "" {
+		dbURLUnpooled = dbURL
+	}
+
 	jwtSecret := os.Getenv("JWT_SECRET")
 	if jwtSecret == "" {
 		jwtSecret = "dev-twiggy-genie-jwt-secret-change-in-prod"
@@ -48,7 +55,7 @@ func Load() Config {
 		parts := strings.Split(raw, ",")
 		out := make([]string, 0, len(parts))
 		for _, p := range parts {
-			if s := strings.TrimSpace(p); s != "" {
+			if s := strings.TrimRight(strings.TrimSpace(p), "/"); s != "" {
 				out = append(out, s)
 			}
 		}
@@ -57,12 +64,17 @@ func Load() Config {
 		}
 	}
 
+	autoMigrateSeed := strings.EqualFold(strings.TrimSpace(os.Getenv("AUTO_MIGRATE_SEED")), "true") ||
+		strings.TrimSpace(os.Getenv("AUTO_MIGRATE_SEED")) == "1"
+
 	return Config{
-		DatabaseURL:        dbURL,
-		Port:               port,
-		JWTSecret:          jwtSecret,
-		SimulatorTickSec:   tickSec,
-		DataDir:            dataDir,
-		CORSAllowedOrigins: origins,
+		DatabaseURL:         dbURL,
+		DatabaseURLUnpooled: dbURLUnpooled,
+		Port:                port,
+		JWTSecret:           jwtSecret,
+		SimulatorTickSec:    tickSec,
+		DataDir:             dataDir,
+		CORSAllowedOrigins:  origins,
+		AutoMigrateSeed:     autoMigrateSeed,
 	}
 }

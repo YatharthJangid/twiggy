@@ -18,6 +18,15 @@ func NewRouter(svc *service.Service, authMgr *auth.Manager, allowedOrigins []str
 	r := gin.Default()
 	r.Use(corsMiddleware(allowedOrigins))
 
+	r.GET("/health", func(c *gin.Context) {
+		count, err := svc.HealthCheck(c.Request.Context())
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"status": "ok", "restaurants": count})
+	})
+
 	r.GET("/healthz", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	})
@@ -457,19 +466,23 @@ func corsMiddleware(allowed []string) gin.HandlerFunc {
 	allowAll := false
 	set := make(map[string]struct{}, len(allowed))
 	for _, o := range allowed {
-		if o == "*" {
+		trimmed := strings.TrimRight(strings.TrimSpace(o), "/")
+		if trimmed == "*" {
 			allowAll = true
 		}
-		set[o] = struct{}{}
+		if trimmed != "" {
+			set[trimmed] = struct{}{}
+		}
 	}
 	return func(c *gin.Context) {
-		// /mcp handles its own CORS headers including MCP-specific headers.
+		// /mcp handles its own open CORS headers including MCP-specific headers.
 		if c.Request.URL.Path == "/mcp" {
 			c.Next()
 			return
 		}
-		origin := c.GetHeader("Origin")
+		origin := strings.TrimRight(c.GetHeader("Origin"), "/")
 		if origin != "" {
+			c.Header("Vary", "Origin")
 			if allowAll {
 				c.Header("Access-Control-Allow-Origin", origin)
 			} else if _, ok := set[origin]; ok {

@@ -57,6 +57,18 @@ func (s *Service) Close() {
 	s.simCancel()
 }
 
+// HealthCheck pings PostgreSQL and returns the seeded restaurant count.
+func (s *Service) HealthCheck(ctx context.Context) (int64, error) {
+	if err := s.pool.Ping(ctx); err != nil {
+		return 0, err
+	}
+	stats, err := s.q.CountRestaurantsStats(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return stats.Total, nil
+}
+
 func (s *Service) Bus() *OrderEventBus {
 	return s.bus
 }
